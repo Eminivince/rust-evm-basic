@@ -7,6 +7,7 @@ pub enum EVMError {
     InvalidMemoryAccess,
     UnknownOpcode(u8),
     Revert(Vec<u8>),
+    InvalidValue(u128),
 }
 
 impl std::fmt::Display for EVMError {
@@ -19,6 +20,7 @@ impl std::fmt::Display for EVMError {
             EVMError::InvalidMemoryAccess => write!(f, "Invalid memory access"),
             EVMError::UnknownOpcode(op) => write!(f, "Unknown opcode: 0x{:02x}", op),
             EVMError::Revert(data) => write!(f, "Revert: {:?}", data),
+            EVMError::InvalidValue(val) => write!(f, "Invalid value: {} (exceeds usize::MAX)", val),
         }
     }
 }

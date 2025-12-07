@@ -2,7 +2,7 @@
 
 This is a basic easy to understand EVM implementation in rust - it handles most of the essential opcodes. It's suitable for learning EVM internals and running simple bytecode programs.
 
-## ✅ Completed Features
+## Completed Features
 
 ### Core EVM Functionality
 

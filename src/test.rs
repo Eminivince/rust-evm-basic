@@ -33,22 +33,22 @@ mod tests {
     }
 }
 
-//write tests for the Memory struct#[cfg(test)]
+// tests for the Memory struct#[cfg(test)]
 mod memory_tests {
     use super::memory::Memory;
     #[test]
     fn test_memory_operations() {
         let mut memory = Memory::new();
-        memory.store(0, &[1, 2, 3, 4]);
-        assert_eq!(memory.access(0, 4), &[1, 2, 3, 4]);
-        memory.store(10, &[5, 6, 7, 8]);
-        assert_eq!(memory.access(10, 4), &[5, 6, 7, 8]);
-        let bytes_32 = memory.load_32bytes(0);
+        memory.store(0, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(memory.access(0, 4).unwrap(), &[1, 2, 3, 4]);
+        memory.store(10, &[5, 6, 7, 8]).unwrap();
+        assert_eq!(memory.access(10, 4).unwrap(), &[5, 6, 7, 8]);
+        let bytes_32 = memory.load_32bytes(0).unwrap();
         assert_eq!(&bytes_32[0..4], &[1, 2, 3, 4]);
     }
 }
 
-//write tests for the Storage struct#[cfg(test)]
+// tests for the Storage struct#[cfg(test)]
 mod storage_tests {
     use super::storage::Storage;
     use ethnum::U256;
@@ -60,20 +60,20 @@ mod storage_tests {
 
         let (is_warm_1, value_1) = storage.load(U256::from(1u64));
         assert_eq!(is_warm_1, false);
-        assert_eq!(*value_1, U256::from(100u64));
+        assert_eq!(value_1, U256::from(100u64));
         let (is_warm_1_again, value_1_again) = storage.load(U256::from(1u64));
         assert_eq!(is_warm_1_again, true);
-        assert_eq!(*value_1_again, U256::from(100u64));
+        assert_eq!(value_1_again, U256::from(100u64));
         let (is_warm_2, value_2) = storage.load(U256::from(2u64));
         assert_eq!(is_warm_2, false);
-        assert_eq!(*value_2, U256::from(200u64));
+        assert_eq!(value_2, U256::from(200u64));
         let (is_warm_3, value_3) = storage.load(U256::from(3u64));
         assert_eq!(is_warm_3, false);
-        assert_eq!(*value_3, U256::ZERO);
+        assert_eq!(value_3, U256::ZERO);
     }
 }
 
-//write tests for the EVM struct#[cfg(test)] add, mul, sub
+// tests for the EVM struct#[cfg(test)] add, mul, sub
 mod evm_tests {
     use super::evm::EVM;
     #[test]

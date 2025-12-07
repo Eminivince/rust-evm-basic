@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use ethnum::U256;
+use std::collections::HashMap;
 
 pub struct Storage {
     pub data: HashMap<U256, U256>,
@@ -18,27 +18,28 @@ impl Storage {
         self.data.insert(key, value);
     }
 
-    pub fn load(&mut self, key: U256) -> (bool, &U256) {
+    pub fn load(&mut self, key: U256) -> (bool, U256) {
         let cache_size = 1024;
         let is_warm = self.cache.contains_key(&key);
         let is_contained = self.data.contains_key(&key);
 
         if !is_contained {
-            return (is_warm, &U256::ZERO);
+            return (is_warm, U256::ZERO);
         }
+
+        let value = *self.data.get(&key).unwrap();
+
         if !is_warm {
             // Mark as warm by adding to cache
             if self.cache.len() >= cache_size {
-                // Simple eviction policy: remove a random key (not optimal, just for demonstration)
+                // Simple eviction policy: remove a random key (this is not optimal atm)
                 if let Some(first_key) = self.cache.keys().next().cloned() {
                     self.cache.remove(&first_key);
                 }
             }
-            self.cache
-                .insert(key, self.data.get(&key).cloned().unwrap());
-            (is_warm, self.data.get(&key).unwrap())
-        } else {
-            (is_warm, self.data.get(&key).unwrap())
+            self.cache.insert(key, value);
         }
+
+        (is_warm, value)
     }
 }

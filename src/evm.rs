@@ -1,5 +1,6 @@
 use crate::constants::OPCODES::{self, *};
 use crate::error::EVMError;
+use crate::gas;
 use crate::memory::Memory;
 use crate::stack::Stack;
 use crate::storage::Storage;
@@ -64,17 +65,27 @@ impl EVM {
         U256::ZERO
     }
 
-    fn validate_jump_destination(&self, dest: usize) -> Result<(), EVMError> {
-        if dest >= self.program.len() {
+    fn validate_jump_destination(&self, dest: U256) -> Result<usize, EVMError> {
+        let dest_usize = self.u256_to_usize_safe(dest)?;
+        if dest_usize >= self.program.len() {
             return Err(EVMError::InvalidJumpDestination);
         }
-        if self.program[dest] != 0x5b {
+        if self.program[dest_usize] != 0x5b {
             return Err(EVMError::InvalidJumpDestination);
         }
-        Ok(())
+        Ok(dest_usize)
+    }
+
+    fn u256_to_usize_safe(&self, val: U256) -> Result<usize, EVMError> {
+        // Check if value fits in usize
+        if val > U256::from(usize::MAX as u128) {
+            return Err(EVMError::InvalidValue(val.as_u128()));
+        }
+        Ok(val.as_usize())
     }
 
     fn push_bytes(&mut self, op: u8) -> Result<usize, EVMError> {
+        self.gas_decrease(gas::GAS_VERYLOW)?;
         let num_bytes = (op - 0x5f) as usize;
         let start_pc = self.pc + 1;
         let end_pc = start_pc + num_bytes;
@@ -146,33 +157,39 @@ impl EVM {
 
             match opcode {
                 STOP => {
+                    self.gas_decrease(gas::GAS_ZERO)?;
                     self.stop();
                 }
                 ADD => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = b.wrapping_add(a);
                     self.stack.push(result)?;
                 }
                 SUB => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = b.wrapping_sub(a);
                     self.stack.push(result)?;
                 }
                 MUL => {
+                    self.gas_decrease(gas::GAS_LOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = b.wrapping_mul(a);
                     self.stack.push(result)?;
                 }
                 DIV => {
+                    self.gas_decrease(gas::GAS_LOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = if a == U256::ZERO { U256::ZERO } else { b / a };
                     self.stack.push(result)?;
                 }
                 SDIV => {
+                    self.gas_decrease(gas::GAS_LOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = if a == U256::ZERO {
@@ -185,34 +202,40 @@ impl EVM {
                     self.stack.push(result)?;
                 }
                 SLOAD => {
+                    self.gas_decrease(gas::GAS_SLOAD)?;
                     let key = self.stack.pop()?;
                     let (_is_warm, value) = self.storage.load(key);
-                    self.stack.push(value.clone())?;
+                    self.stack.push(value)?;
                 }
                 SSTORE => {
+                    self.gas_decrease(gas::GAS_SSTORE)?;
                     let key = self.stack.pop()?;
                     let value = self.stack.pop()?;
                     self.storage.store(key, value);
                 }
                 EQ => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     let result = if a == b { U256::ONE } else { U256::ZERO };
                     self.stack.push(result)?;
                 }
                 LT => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?; // top element (second value)
                     let b = self.stack.pop()?; // second element (first value)
                     let result = if b < a { U256::ONE } else { U256::ZERO };
                     self.stack.push(result)?;
                 }
                 GT => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?; // top element (second value)
                     let b = self.stack.pop()?; // second element (first value)
                     let result = if b > a { U256::ONE } else { U256::ZERO };
                     self.stack.push(result)?;
                 }
                 CALL => {
+                    self.gas_decrease(gas::GAS_CALL)?;
                     let _destination = self.stack.pop()?;
                     let _value = self.stack.pop()?;
                     let _data = vec![];
@@ -220,37 +243,44 @@ impl EVM {
                     self.stack.push(result)?;
                 }
                 RETURN => {
+                    self.gas_decrease(gas::GAS_ZERO)?;
                     let offset = self.stack.pop()?;
                     let size = self.stack.pop()?;
-                    let offset_usize = offset.as_usize();
-                    let size_usize = size.as_usize();
-                    self.return_data = self.memory.access(offset_usize, size_usize).to_vec();
+                    let offset_usize = self.u256_to_usize_safe(offset)?;
+                    let size_usize = self.u256_to_usize_safe(size)?;
+                    self.return_data = self.memory.access(offset_usize, size_usize)?.to_vec();
                     self.stop();
                 }
                 REVERT => {
+                    self.gas_decrease(gas::GAS_ZERO)?;
                     let offset = self.stack.pop()?;
                     let size = self.stack.pop()?;
-                    let offset_usize = offset.as_usize();
-                    let size_usize = size.as_usize();
-                    self.return_data = self.memory.access(offset_usize, size_usize).to_vec();
+                    let offset_usize = self.u256_to_usize_safe(offset)?;
+                    let size_usize = self.u256_to_usize_safe(size)?;
+                    self.return_data = self.memory.access(offset_usize, size_usize)?.to_vec();
                     self.revert_flag = true;
+                    self.stop(); // Stop immediately on revert
                 }
                 SELFDESTRUCT => {
+                    self.gas_decrease(gas::GAS_SELFDESTRUCT)?;
                     let _beneficiary = self.stack.pop()?;
                     self.stop();
                 }
                 LOG0 => {
+                    self.gas_decrease(gas::GAS_LOG)?;
                     let _offset = self.stack.pop()?;
                     let _size = self.stack.pop()?;
                     self.logs.push((U256::ZERO, vec![]));
                 }
                 LOG1 => {
+                    self.gas_decrease(gas::GAS_LOG + gas::GAS_LOG_TOPIC)?;
                     let _offset = self.stack.pop()?;
                     let _size = self.stack.pop()?;
                     let topic1 = self.stack.pop()?;
                     self.logs.push((topic1, vec![]));
                 }
                 LOG2 => {
+                    self.gas_decrease(gas::GAS_LOG + 2 * gas::GAS_LOG_TOPIC)?;
                     let _offset = self.stack.pop()?;
                     let _size = self.stack.pop()?;
                     let _topic1 = self.stack.pop()?;
@@ -258,6 +288,7 @@ impl EVM {
                     self.logs.push((U256::ZERO, vec![]));
                 }
                 LOG3 => {
+                    self.gas_decrease(gas::GAS_LOG + 3 * gas::GAS_LOG_TOPIC)?;
                     let _offset = self.stack.pop()?;
                     let _size = self.stack.pop()?;
                     let _topic1 = self.stack.pop()?;
@@ -266,6 +297,7 @@ impl EVM {
                     self.logs.push((U256::ZERO, vec![]));
                 }
                 LOG4 => {
+                    self.gas_decrease(gas::GAS_LOG + 4 * gas::GAS_LOG_TOPIC)?;
                     let _offset = self.stack.pop()?;
                     let _size = self.stack.pop()?;
                     let _topic1 = self.stack.pop()?;
@@ -275,8 +307,14 @@ impl EVM {
                     self.logs.push((U256::ZERO, vec![]));
                 }
                 CALLDATALOAD => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let offset = self.stack.pop()?;
-                    let offset_usize = offset.as_usize();
+                    // Handle offset safely - if too large, return zeros
+                    let offset_usize = if offset > U256::from(usize::MAX as u128) {
+                        usize::MAX
+                    } else {
+                        offset.as_usize()
+                    };
                     let mut bytes_32 = [0u8; 32];
                     if offset_usize < self.calldata.len() {
                         let copy_len = std::cmp::min(32, self.calldata.len() - offset_usize);
@@ -287,84 +325,126 @@ impl EVM {
                     self.stack.push(value)?;
                 }
                 CALLDATASIZE => {
+                    self.gas_decrease(gas::GAS_BASE)?;
                     let size = self.calldata.len();
                     self.stack.push(U256::from(size as u128))?;
                 }
                 CALLDATACOPY => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let dest_offset = self.stack.pop()?;
                     let src_offset = self.stack.pop()?;
                     let size = self.stack.pop()?;
-                    let dest_usize = dest_offset.as_usize();
-                    let src_usize = src_offset.as_usize();
-                    let size_usize = size.as_usize();
+
+                    // Use safe conversion for dest_offset (memory operation)
+                    let dest_usize = self.u256_to_usize_safe(dest_offset)?;
+                    // For src_offset, handle large values - if too large, just won't copy anything
+                    let src_usize = if src_offset > U256::from(usize::MAX as u128) {
+                        usize::MAX
+                    } else {
+                        src_offset.as_usize()
+                    };
+                    let size_usize = self.u256_to_usize_safe(size)?;
+
+                    // Charge for memory expansion and copy
+                    let new_size = dest_usize.saturating_add(size_usize);
+                    if new_size > self.memory.size() {
+                        let gas_cost = gas::memory_gas_cost(new_size)
+                            - gas::memory_gas_cost(self.memory.size());
+                        self.gas_decrease(gas_cost)?;
+                    }
+                    let copy_gas = ((size_usize + 31) / 32) as u64 * gas::GAS_COPY;
+                    self.gas_decrease(copy_gas)?;
 
                     let copy_len =
                         std::cmp::min(size_usize, self.calldata.len().saturating_sub(src_usize));
-                    if copy_len > 0 {
+                    if copy_len > 0 && src_usize < self.calldata.len() {
                         self.memory
-                            .store(dest_usize, &self.calldata[src_usize..src_usize + copy_len]);
+                            .store(dest_usize, &self.calldata[src_usize..src_usize + copy_len])?;
                     }
                     if copy_len < size_usize {
                         let zeros = vec![0u8; size_usize - copy_len];
-                        self.memory.store(dest_usize + copy_len, &zeros);
+                        self.memory.store(dest_usize + copy_len, &zeros)?;
                     }
                 }
                 //jump opcodes
                 JUMP => {
+                    self.gas_decrease(gas::GAS_MID)?;
                     let dest = self.stack.pop()?;
-                    let dest_usize = dest.as_usize();
-                    self.validate_jump_destination(dest_usize)?;
+                    let dest_usize = self.validate_jump_destination(dest)?;
                     self.pc = dest_usize;
                     continue; // Skip the pc increment at the end
                 }
                 JUMPI => {
+                    self.gas_decrease(gas::GAS_HIGH)?;
                     let dest = self.stack.pop()?;
                     let condition = self.stack.pop()?;
                     if condition != U256::ZERO {
-                        let dest_usize = dest.as_usize();
-                        self.validate_jump_destination(dest_usize)?;
+                        let dest_usize = self.validate_jump_destination(dest)?;
                         self.pc = dest_usize;
                         continue; // Skip the pc increment at the end
                     }
                 }
                 POP => {
+                    self.gas_decrease(gas::GAS_BASE)?;
                     self.stack.pop()?;
                 }
                 AND => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     self.stack.push(a & b)?;
                 }
                 OR => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     self.stack.push(a | b)?;
                 }
                 XOR => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let a = self.stack.pop()?;
                     let b = self.stack.pop()?;
                     self.stack.push(a ^ b)?;
                 }
                 MLOAD => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let offset = self.stack.pop()?;
-                    let offset_usize = offset.as_usize();
-                    let bytes_32 = self.memory.load_32bytes(offset_usize);
+                    let offset_usize = self.u256_to_usize_safe(offset)?;
+                    // Charge for memory expansion
+                    let new_size = offset_usize + 32;
+                    if new_size > self.memory.size() {
+                        let gas_cost = gas::memory_gas_cost(new_size)
+                            - gas::memory_gas_cost(self.memory.size());
+                        self.gas_decrease(gas_cost)?;
+                    }
+                    let bytes_32 = self.memory.load_32bytes(offset_usize)?;
                     let value = U256::from_be_bytes(bytes_32);
                     self.stack.push(value)?;
                 }
                 MSTORE => {
+                    self.gas_decrease(gas::GAS_VERYLOW)?;
                     let offset = self.stack.pop()?;
                     let value = self.stack.pop()?;
-                    let offset_usize = offset.as_usize();
+                    let offset_usize = self.u256_to_usize_safe(offset)?;
+                    // Charge for memory expansion
+                    let new_size = offset_usize + 32;
+                    if new_size > self.memory.size() {
+                        let gas_cost = gas::memory_gas_cost(new_size)
+                            - gas::memory_gas_cost(self.memory.size());
+                        self.gas_decrease(gas_cost)?;
+                    }
                     let bytes_32 = value.to_be_bytes();
-                    self.memory.store_32bytes(offset_usize, bytes_32);
+                    self.memory.store_32bytes(offset_usize, bytes_32)?;
                 }
                 MSIZE => {
+                    self.gas_decrease(gas::GAS_BASE)?;
                     let size = self.memory.size();
-                    self.stack.push(U256::from(size as u128))?;
+                    // MSIZE returns the highest accessed memory index, rounded up to word size
+                    let size_words = (size + 31) / 32;
+                    self.stack.push(U256::from((size_words * 32) as u128))?;
                 }
                 JUMPDEST => {
-                    // No operation needed for JUMPDEST
+                    self.gas_decrease(gas::GAS_JUMPDEST)?;
                 }
                 _ => {
                     // @TODO: Implement other opcode implementations

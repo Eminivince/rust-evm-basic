@@ -232,7 +232,7 @@ mod tests {
             0x54, // SLOAD
             0x00, // STOP
         ];
-        let mut evm = EVM::new(program, 1000, 0, vec![]);
+        let mut evm = EVM::new(program, 25000, 0, vec![]);
         assert!(evm.run().is_ok());
         let value = evm.stack.pop().unwrap();
         assert_eq!(value, U256::from(100u64));
