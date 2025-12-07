@@ -1,0 +1,8 @@
+[package]
+name = "mini_evm"
+version = "0.1.0"
+edition = "2024"
+ethnum = "1.5.2"
+
+[dependencies]
+ethnum = "1.5.2"
